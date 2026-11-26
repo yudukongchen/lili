@@ -73,4 +73,12 @@ describe("渲染层 CSP", () => {
     expect(directives["script-src"]).not.toContain("'unsafe-inline'");
     expect(directives["script-src"]).not.toContain("'unsafe-eval'");
   });
+
+  test("极验初始化可以加载 JSONP 和控件样式", () => {
+    const directives = parseCsp(readCsp());
+    expect(directives["script-src"]).toContain("https://api.geetest.com");
+    expect(directives["style-src"]).toEqual(
+      expect.arrayContaining(["https://static.geetest.com", "https://static.geevisit.com"]),
+    );
+  });
 });
