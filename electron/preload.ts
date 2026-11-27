@@ -3,6 +3,8 @@ import { contextBridge, ipcRenderer } from "electron";
 import { channel } from "./ipc/channel";
 
 const api: ElectronAPI = {
+  listMediaCache: () => ipcRenderer.invoke(channel.mediaCache.list),
+  removeMediaCache: ids => ipcRenderer.invoke(channel.mediaCache.remove, ids),
   getStore: name => ipcRenderer.invoke(channel.store.get, name),
   setStore: (name, value: any) => ipcRenderer.invoke(channel.store.set, name, value),
   clearStore: name => ipcRenderer.invoke(channel.store.clear, name),
