@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from "react-router";
 
 import { Card, CardBody } from "@heroui/react";
 import {
+  RiDatabase2Line,
   RiDownloadCloud2Line,
   RiInformationLine,
   RiKeyboardLine,
@@ -17,6 +18,7 @@ import ScrollContainer from "@/components/scroll-container";
 import { useAppUpdateStore } from "@/store/app-update";
 import { useSettings } from "@/store/settings";
 
+import CacheSettings from "./cache-settings";
 import LibrarySettings from "./library-settings";
 import ProxySettings from "./proxy-settings";
 import ShortcutSettingsPage from "./shortcut-settings";
@@ -166,7 +168,7 @@ const useSystemSettingsForm = () => {
   };
 };
 
-const SETTINGS_TABS = ["general", "playback", "download", "shortcut", "advanced", "about"] as const;
+const SETTINGS_TABS = ["general", "playback", "download", "shortcut", "advanced", "cache", "about"] as const;
 type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 const SETTINGS_NAV_ITEMS = [
@@ -175,8 +177,9 @@ const SETTINGS_NAV_ITEMS = [
   { key: "download", label: "下载与本地", icon: RiDownloadCloud2Line },
   { key: "shortcut", label: "快捷键", icon: RiKeyboardLine },
   { key: "advanced", label: "高级", icon: RiToolsLine },
+  { key: "cache", label: "缓存管理", icon: RiDatabase2Line },
   { key: "about", label: "关于", icon: RiInformationLine },
-] as const satisfies ReadonlyArray<{ key: SettingsTab; label: string; icon: React.ComponentType<{ size?: number }> }>;
+] as const satisfies ReadonlyArray<{ key: SettingsTab; label: string; icon: typeof RiSettings3Line }>;
 
 const SettingsDetails = ({ selectedTab }: { selectedTab: SettingsTab }) => {
   const system = useSystemSettingsForm();
@@ -234,6 +237,8 @@ const SettingsDetails = ({ selectedTab }: { selectedTab: SettingsTab }) => {
             </CardBody>
           </Card>
         );
+      case "cache":
+        return <CacheSettings />;
       case "about":
         return (
           <Card shadow="none" className="settings4188-card border-divider bg-content1/70 border">

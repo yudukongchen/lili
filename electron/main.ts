@@ -1,4 +1,4 @@
-import { app, BrowserWindow } from "electron";
+import { app, BrowserWindow, protocol } from "electron";
 import isDev from "electron-is-dev";
 import log from "electron-log";
 import path from "node:path";
@@ -8,6 +8,7 @@ import { applyProxySettings } from "./ipc/app";
 import { channel } from "./ipc/channel";
 import { quitAndSaveTasks } from "./ipc/download";
 import { registerIpcHandlers } from "./ipc/index";
+import { installMediaCache } from "./media-cache";
 import { destroyMiniPlayer } from "./mini-player";
 import { injectAuthCookie } from "./network/cookie";
 import { installWebRequestInterceptors } from "./network/interceptor";
@@ -138,6 +139,13 @@ function createWindow() {
   });
 }
 
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: "lili-audio",
+    privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, corsEnabled: true },
+  },
+]);
+
 const gotTheLock = app.requestSingleInstanceLock();
 
 if (!gotTheLock) {
@@ -153,6 +161,7 @@ if (!gotTheLock) {
       log.error("[main] Failed to read proxy settings from store:", error);
     }
 
+    installMediaCache();
     createWindow();
     injectAuthCookie();
 

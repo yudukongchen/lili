@@ -13,7 +13,16 @@ declare global {
     createdTime?: number;
   }
 
+  interface MediaCacheRow {
+    id: string;
+    title: string;
+    created: number;
+    size: number;
+  }
+
   interface ElectronAPI {
+    listMediaCache(): Promise<MediaCacheRow[]>;
+    removeMediaCache(ids: string[]): Promise<void>;
     /** 获取指定name的存储值 */
     getStore: <N extends StoreName>(name: N) => Promise<StoreDataMap[N] | undefined>;
     /** 设置指定name的存储值 */
