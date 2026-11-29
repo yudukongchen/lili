@@ -8,6 +8,7 @@ const dateKey = (time: number) => {
 };
 
 export default function CacheSettings() {
+  const [directory, setDirectory] = useState("");
   const [rows, setRows] = useState<MediaCacheRow[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
   const [name, setName] = useState("");
@@ -33,7 +34,22 @@ export default function CacheSettings() {
   }
   useEffect(() => {
     void search("", "");
+    window.electron
+      .getMediaCacheDirectory()
+      .then(setDirectory)
+      .catch(() => setError("读取缓存目录失败。"));
   }, []);
+  async function chooseDirectory() {
+    setBusy(true);
+    setError("");
+    try {
+      setDirectory(await window.electron.chooseMediaCacheDirectory());
+    } catch {
+      setError("无法使用所选目录，请确认磁盘已连接且目录可写。");
+    } finally {
+      setBusy(false);
+    }
+  }
   async function remove() {
     setBusy(true);
     try {
@@ -48,6 +64,19 @@ export default function CacheSettings() {
     <Card shadow="none" className="settings4188-card border-divider bg-content1/70 border">
       <CardBody className="gap-5 p-6">
         <h2>缓存管理</h2>
+        <div className="flex flex-wrap items-end gap-3">
+          <Input
+            label="缓存目录"
+            labelPlacement="outside"
+            value={directory || ""}
+            isReadOnly
+            className="min-w-36 flex-1"
+          />
+          <Button variant="flat" isDisabled={busy} onPress={chooseDirectory}>
+            更改目录
+          </Button>
+        </div>
+        <p className="text-default-500 text-sm">新音轨使用所选目录，已有缓存继续在原位置读取和续写。</p>
         <form
           className="flex flex-wrap items-end gap-3"
           onSubmit={e => {

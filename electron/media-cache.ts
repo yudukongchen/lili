@@ -1,7 +1,7 @@
-import { app, net, protocol } from "electron";
+import { app, dialog, net, protocol } from "electron";
 import Store from "electron-store";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { isCacheableAudioUrl } from "../shared/media-cache-url";
@@ -12,6 +12,7 @@ import { handleTrustedIpc } from "./security/ipc";
 const BLOCK = 1024 * 1024;
 interface Entry {
   id: string;
+  root?: string;
   title: string;
   created: number;
   total: number;
@@ -20,15 +21,31 @@ interface Entry {
 
 export function installMediaCache() {
   const root = path.join(app.getPath("userData"), "audio-cache");
-  const catalog = new Store<{ entries: Record<string, Entry> }>({
+  const catalog = new Store<{ entries: Record<string, Entry>; root?: string }>({
     name: "audio-cache-index",
     defaults: { entries: {} },
+  });
+  let activeRoot = catalog.get("root") ?? root;
+  handleTrustedIpc(channel.mediaCache.directory, () => activeRoot);
+  handleTrustedIpc(channel.mediaCache.chooseDirectory, async () => {
+    const selection = await dialog.showOpenDialog({
+      title: "选择播放缓存目录",
+      defaultPath: activeRoot,
+      properties: ["openDirectory", "createDirectory"],
+    });
+    if (selection.canceled || !selection.filePaths[0]) return activeRoot;
+    const target = selection.filePaths[0];
+    const probe = await mkdtemp(path.join(target, ".lili-write-test-"));
+    await rmdir(probe);
+    catalog.set("root", target);
+    activeRoot = target;
+    return activeRoot;
   });
   const entries = catalog.get("entries");
   const persist = () => catalog.set("entries", entries);
   const directory = (entry: Entry) => {
     if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(entry.id)) throw new Error("缓存索引损坏");
-    return path.join(root, entry.id);
+    return path.join(entry.root ?? root, entry.id);
   };
   const removing = new Set<string>();
   const writing = new Map<string, Set<Promise<void>>>();
@@ -98,8 +115,13 @@ export function installMediaCache() {
       });
     if (range && !match) return fetchRange(range);
     const start = Number(match?.[1] || 0);
+    const representation = params.get("representation");
     const key = createHash("sha256")
-      .update(remote.origin + remote.pathname + "\n" + (params.get("track") || remote.search))
+      .update(
+        representation
+          ? "track-v2\n" + representation
+          : remote.origin + remote.pathname + "\n" + (params.get("track") || remote.search),
+      )
       .digest("hex");
     let entry: Entry | undefined = entries[key];
     const firstIndex = Math.floor(start / BLOCK);
@@ -128,6 +150,7 @@ export function installMediaCache() {
       if (!entry) {
         entry = entries[key] ?? {
           id: randomUUID(),
+          root: activeRoot,
           title: params.get("title")?.slice(0, 512) || "未知歌曲",
           created: Date.now(),
           total: Number(span[3]),

@@ -21,6 +21,8 @@ declare global {
   }
 
   interface ElectronAPI {
+    getMediaCacheDirectory(): Promise<string>;
+    chooseMediaCacheDirectory(): Promise<string>;
     listMediaCache(): Promise<MediaCacheRow[]>;
     removeMediaCache(ids: string[]): Promise<void>;
     /** 获取指定name的存储值 */

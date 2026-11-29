@@ -1,5 +1,10 @@
 export const channel = {
-  mediaCache: { list: "media-cache:list", remove: "media-cache:remove" },
+  mediaCache: {
+    directory: "media-cache:directory",
+    chooseDirectory: "media-cache:choose-directory",
+    list: "media-cache:list",
+    remove: "media-cache:remove",
+  },
   store: {
     get: "store:get",
     set: "store:set",
