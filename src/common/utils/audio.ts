@@ -42,6 +42,10 @@ function selectAudioByQuality(audioList: DashAudio[], quality: AudioQuality): Da
   }
 }
 
+function dashCacheKey(cid: string | number, audio: DashAudio) {
+  return JSON.stringify(["dash", String(cid), audio.id, audio.codecs, audio.bandwidth]);
+}
+
 export async function getDashUrl(bvid: string, cid: string | number, audioQuality: AudioQuality = "auto") {
   try {
     const getUrlInfoRes = await getPlayerPlayurl({
@@ -60,6 +64,7 @@ export async function getDashUrl(bvid: string, cid: string | number, audioQualit
       if (flacAudio) {
         return {
           isLossless: true,
+          cacheTrackKey: dashCacheKey(cid, flacAudio),
           audioCodecs: flacAudio.codecs.toLowerCase(),
           audioBandwidth: flacAudio.bandwidth,
           audioUrl: flacAudio.baseUrl || flacAudio.backupUrl[0],
@@ -72,6 +77,7 @@ export async function getDashUrl(bvid: string, cid: string | number, audioQualit
         return {
           isLossless: false,
           isDolby: true,
+          cacheTrackKey: dashCacheKey(cid, dolbyAudio),
           audioCodecs: dolbyAudio.codecs.toLowerCase(),
           audioBandwidth: dolbyAudio.bandwidth,
           audioUrl: dolbyAudio.baseUrl || dolbyAudio.backupUrl?.[0] || "",
@@ -85,6 +91,7 @@ export async function getDashUrl(bvid: string, cid: string | number, audioQualit
     const selectedAudio = selectAudioByQuality(audioList, audioQuality);
     return {
       isLossless: false,
+      cacheTrackKey: selectedAudio ? dashCacheKey(cid, selectedAudio) : undefined,
       audioCodecs: selectedAudio?.codecs?.toLowerCase() || "",
       audioBandwidth: selectedAudio?.bandwidth,
       audioUrl: selectedAudio?.baseUrl || selectedAudio?.backupUrl?.[0] || "",
@@ -114,6 +121,7 @@ export const getAudioUrl = async (sid: number | string) => {
   const isFlac = res?.data?.type === 3;
 
   return {
+    cacheTrackKey: res?.data ? JSON.stringify(["audio", String(sid), res.data.type, res.data.size]) : undefined,
     audioUrl: res?.data?.cdns?.[0],
     audioCodecs: isFlac ? "flac" : "",
     isLossless: isFlac,

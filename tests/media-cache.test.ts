@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, expect, test, vi } from "vitest";
@@ -8,22 +8,27 @@ type Handler = (...args: any[]) => Promise<any>;
 
 const mock = vi.hoisted(() => ({
   root: "",
+  configuredRoot: undefined as string | undefined,
+  choose: vi.fn(),
   fetch: vi.fn(),
   handlers: new Map<string, Handler>(),
   handle: vi.fn(),
   entries: {} as Record<string, unknown>,
 }));
 vi.mock("electron", () => ({
+  dialog: { showOpenDialog: mock.choose },
   app: { getPath: () => mock.root },
   net: { fetch: mock.fetch },
   protocol: { handle: mock.handle },
 }));
 vi.mock("electron-store", () => ({
   default: class {
-    get() {
-      return mock.entries;
+    get(key: string) {
+      return key === "entries" ? mock.entries : mock.configuredRoot;
     }
-    set() {}
+    set(key: string, value: string) {
+      if (key === "root") mock.configuredRoot = value;
+    }
   },
 }));
 vi.mock("../electron/security/ipc", () => ({
@@ -73,4 +78,95 @@ test("only the MCDN service may use port 8082", async () => {
   expect(isCacheableAudioUrl("https://node.mcdn.bilivideo.cn:8082/test")).toBe(true);
   expect(isCacheableAudioUrl("https://audio.bilivideo.com:8082/test")).toBe(false);
   expect(isCacheableAudioUrl("https://node.mcdn.bilivideo.cn:8083/test")).toBe(false);
+});
+
+test("更换 CDN 后复用同一音轨的分块，不同分 P、音质和编码独立缓存", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "lili-cache-replay-"));
+  const previousRoot = mock.root;
+  try {
+    mock.root = root;
+    mock.entries = {};
+    mock.fetch.mockReset();
+    mock.fetch.mockImplementation(
+      async () =>
+        new Response(new Uint8Array([1, 2]), {
+          status: 206,
+          headers: { "content-range": "bytes 0-1/2" },
+        }),
+    );
+    installMediaCache();
+
+    const read = async (url: string, cid: number, quality: number, codec: string) => {
+      const query = new URLSearchParams({
+        url,
+        title: "同名歌曲",
+        track: String(cid),
+        representation: JSON.stringify(["dash", String(cid), quality, codec, 128000]),
+      });
+      const serve = mock.handle.mock.lastCall![1];
+      const response = await serve(new Request("lili-audio://media/?" + query));
+      expect([...new Uint8Array(await response.arrayBuffer())]).toEqual([1, 2]);
+    };
+    const original = "https://a.bilivideo.com/one.m4s?deadline=1";
+    const mirror = "https://b.mcdn.bilivideo.cn:8082/other/path?deadline=2";
+    await read(original, 1, 30280, "aac");
+    installMediaCache();
+    await read(mirror, 1, 30280, "aac");
+    expect(mock.fetch).toHaveBeenCalledTimes(1);
+    await read(mirror, 2, 30280, "aac");
+    await read(mirror, 1, 30216, "aac");
+    await read(mirror, 1, 30280, "flac");
+    expect(mock.fetch).toHaveBeenCalledTimes(4);
+    expect(await mock.handlers.get("media-cache:list")!()).toHaveLength(4);
+  } finally {
+    mock.root = previousRoot;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("切换目录后旧分块可读，新缓存写入所选目录，重启后保留选择", async () => {
+  const target = await mkdtemp(path.join(tmpdir(), "lili-cache-target-"));
+  const original = await mkdtemp(path.join(tmpdir(), "lili-cache-origin-"));
+  const previousRoot = mock.root;
+  try {
+    mock.root = original;
+    mock.entries = {};
+    mock.fetch.mockReset().mockImplementation(
+      async () =>
+        new Response("a", {
+          status: 206,
+          headers: { "content-range": "bytes 0-0/1" },
+        }),
+    );
+    installMediaCache();
+    const read = async (song: string) => {
+      const request = new Request(
+        "lili-audio://media/?" + new URLSearchParams({ url: "https://example.bilivideo.com/" + song, title: song }),
+      );
+      expect(await (await mock.handle.mock.lastCall![1](request)).text()).toBe("a");
+    };
+    await read("old");
+    const choose = mock.handlers.get("media-cache:choose-directory")!;
+    mock.choose.mockResolvedValueOnce({ canceled: true }).mockResolvedValueOnce({ filePaths: [target] });
+    expect(await choose()).toBe(path.join(original, "audio-cache"));
+    expect(await choose()).toBe(target);
+    installMediaCache();
+    expect(await mock.handlers.get("media-cache:directory")!()).toBe(target);
+    await read("old");
+    await read("new");
+    expect(mock.fetch).toHaveBeenCalledTimes(2);
+    expect(await readdir(target)).toHaveLength(1);
+    const rows = await mock.handlers.get("media-cache:list")!();
+    expect(rows).toHaveLength(2);
+    await mock.handlers.get("media-cache:remove")!(
+      null,
+      rows.map((row: MediaCacheRow) => row.id),
+    );
+    expect(await readdir(target)).toEqual([]);
+    expect(await readdir(path.join(original, "audio-cache"))).toEqual([]);
+  } finally {
+    mock.root = previousRoot;
+    mock.configuredRoot = undefined;
+    await Promise.all([original, target].map(dir => rm(dir, { recursive: true, force: true })));
+  }
 });
