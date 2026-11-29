@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 
 import { RiCloseLine, RiDragMove2Fill, RiMore2Fill, RiPlayLargeFill } from "@remixicon/react";
 
@@ -37,6 +37,7 @@ interface Props {
   columns: TrackTableColumn[];
   rows: readonly QueueRow[];
   currentId?: string;
+  currentRowRef?: Ref<HTMLElement>;
   note?: ReactNode;
   onPillPress: (key: string) => void;
   onRowAction: (row: QueueRow, key: string) => void;
@@ -72,6 +73,7 @@ export const QueueView = ({
   sectionTitle,
   rows,
   currentId,
+  currentRowRef,
   onPillPress,
   onRowAction,
   onReorder,
@@ -106,7 +108,11 @@ export const QueueView = ({
         {rows.length ? (
           <>
             {rows.map((row, position) => (
-              <article key={row.id} className={row.id === currentId ? "queue4188-row is-current" : "queue4188-row"}>
+              <article
+                key={row.id}
+                ref={row.id === currentId ? currentRowRef : undefined}
+                className={row.id === currentId ? "queue4188-row is-current" : "queue4188-row"}
+              >
                 <button
                   type="button"
                   className="queue4188-drag"

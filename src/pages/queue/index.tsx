@@ -1,5 +1,5 @@
-import { useMemo } from "react";
-import { useSearchParams } from "react-router";
+import { useEffect, useMemo, useRef } from "react";
+import { useLocation, useSearchParams } from "react-router";
 
 import { addToast } from "@heroui/react";
 
@@ -17,6 +17,9 @@ const MODE_LABEL = new Map(getPlayModeList().map(mode => [mode.value, mode.desc]
 const QueuePage = () => {
   const fixture = useQueueFixtureData();
   const [params] = useSearchParams();
+  const { key: navigationKey } = useLocation();
+  const currentRowRef = useRef<HTMLElement>(null);
+  const locatedNavigation = useRef<string | null>(null);
   const list = usePlayList(state => state.list);
   const playId = usePlayList(state => state.playId);
   const nextId = usePlayList(state => state.nextId);
@@ -47,6 +50,16 @@ const QueuePage = () => {
       })),
     [filtered, playMode],
   );
+
+  useEffect(() => {
+    const row = currentRowRef.current;
+    if (!row || locatedNavigation.current === navigationKey) return;
+    const frame = requestAnimationFrame(() => {
+      row.scrollIntoView({ block: "nearest", inline: "nearest" });
+      locatedNavigation.current = navigationKey;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [navigationKey, playId, rows]);
 
   const confirmClear = () =>
     useModalStore.getState().onOpenConfirmModal({
@@ -113,6 +126,7 @@ const QueuePage = () => {
       columns={queueColumns(["#", "标题", "来源 · 状态", "时长"])}
       rows={rows}
       currentId={playId}
+      currentRowRef={currentRowRef}
       compact
       onPillPress={key => {
         if (key === "play-all") {
