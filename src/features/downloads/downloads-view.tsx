@@ -79,6 +79,7 @@ interface DownloadsViewProps {
   variant: "card" | "table";
   pills: readonly DownloadPillViewModel[];
   sectionTitle: ReactNode;
+  sortControl?: ReactNode;
   columns: TrackTableColumn[];
   rows: readonly DownloadRowViewModel[];
   /** 注解带（夹具路径的设计稿原文）；`variant="card"` 时不渲染。 */
@@ -121,6 +122,7 @@ export const DownloadsView = ({
   variant,
   pills,
   sectionTitle,
+  sortControl,
   columns,
   rows,
   note,
@@ -153,7 +155,10 @@ export const DownloadsView = ({
             </div>
           </div>
           <section className="manage4188-downloads">
-            <h2>{sectionTitle}</h2>
+            <div className="manage4188-list-heading flex flex-wrap items-center justify-between gap-2">
+              <h2>{sectionTitle}</h2>
+              {sortControl}
+            </div>
             {rows.length === 0 ? (
               // 空态文案由调用方通过 sectionTitle 给出（全空 / 筛选空两态），
               // 这里只负责占位与视觉，不重复描述原因。
