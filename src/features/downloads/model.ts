@@ -4,6 +4,8 @@ import { adaptMediaDownloadTask } from "@/adapters/download/task";
 
 export type DownloadFilter = "all" | "audio" | "video";
 
+export type DownloadTimeOrder = "asc" | "desc";
+
 export interface DownloadTaskView {
   task: DownloadTask;
   source: MediaDownloadTask;
@@ -36,9 +38,18 @@ export const getDownloadTaskCapabilities = (task: MediaDownloadTask): DownloadTa
   confirmBeforeDelete: activeStatuses.has(task.status),
 });
 
-export const createDownloadTaskViews = (items: MediaDownloadTask[], filter: DownloadFilter): DownloadTaskView[] =>
+export const createDownloadTaskViews = (
+  items: MediaDownloadTask[],
+  filter: DownloadFilter,
+  order: DownloadTimeOrder = "desc",
+): DownloadTaskView[] =>
   items
     .filter(item => filter === "all" || item.outputFileType === filter)
+    .sort((a, b) => {
+      if (!a.createdTime) return b.createdTime ? 1 : 0;
+      if (!b.createdTime) return -1;
+      return order === "desc" ? b.createdTime - a.createdTime : a.createdTime - b.createdTime;
+    })
     .map(source => ({ task: adaptMediaDownloadTask(source), source }));
 
 export const countDownloadStatuses = (items: MediaDownloadTask[]): Record<DownloadTaskStatus, number> => {

@@ -16,6 +16,22 @@ describe("download task view model", () => {
     expect(views[0].task).toMatchObject({ output: "video", status: "completed" });
   });
 
+  it("sorts by creation time within each filter and keeps undated records last", () => {
+    const tasks = [
+      task("waiting"),
+      { ...task("completed"), createdTime: 1001 },
+      { ...task("completed", "video"), createdTime: 1003 },
+      { ...task("downloading"), createdTime: 1002 },
+    ];
+    expect(createDownloadTaskViews(tasks, "all").map(v => v.source.createdTime)).toEqual([1003, 1002, 1001, undefined]);
+    expect(createDownloadTaskViews(tasks, "audio", "asc").map(v => v.source.createdTime)).toEqual([
+      1001,
+      1002,
+      undefined,
+    ]);
+    expect(tasks[0].status).toBe("waiting");
+  });
+
   it("groups raw processing phases into domain status counts", () => {
     expect(countDownloadStatuses([task("merging"), task("converting"), task("failed")])).toMatchObject({
       processing: 2,

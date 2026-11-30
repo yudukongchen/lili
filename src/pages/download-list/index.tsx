@@ -12,6 +12,7 @@ import {
   createDownloadTaskViews,
   getDownloadTaskCapabilities,
   type DownloadFilter,
+  type DownloadTimeOrder,
 } from "@/features/downloads/model";
 import SegmentNav from "@/layout/topbar/segment-nav";
 import { useRouteSegments } from "@/layout/use-route-segments";
@@ -55,6 +56,7 @@ const DownloadList = () => {
   const [params] = useSearchParams();
   const downloadPath = useSettings(state => state.downloadPath);
   const [tasks, setTasks] = useState<MediaDownloadTask[]>([]);
+  const [timeOrder, setTimeOrder] = useState<DownloadTimeOrder>("desc");
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const filter = (params.get("type") ?? "all") as DownloadFilter;
@@ -85,7 +87,7 @@ const DownloadList = () => {
     });
   }, [fixture, load]);
 
-  const views = useMemo(() => createDownloadTaskViews(tasks, filter), [filter, tasks]);
+  const views = useMemo(() => createDownloadTaskViews(tasks, filter, timeOrder), [filter, tasks, timeOrder]);
   const counts = useMemo(() => countDownloadStatuses(tasks), [tasks]);
   const rows = useMemo(
     () =>
@@ -208,6 +210,13 @@ const DownloadList = () => {
       lead="查看下载进度并管理正在进行或已完成的任务。"
       tabs={tabs}
       variant="card"
+      sortControl={
+        <div className="manage4188-actions">
+          <button type="button" onClick={() => setTimeOrder(order => (order === "desc" ? "asc" : "desc"))}>
+            {timeOrder === "desc" ? "创建时间 ↓ 最新优先" : "创建时间 ↑ 最早优先"}
+          </button>
+        </div>
+      }
       pills={pills}
       // 空态区分两种：全空（从未下载过）与「当前筛选无结果」（另一 tab 下有任务）。
       // 库页对「全隐藏」与「确实没有」同样分两态—— 指错方向的空态比空白更糟。

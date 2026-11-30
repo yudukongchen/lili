@@ -83,8 +83,12 @@
   opacity: 0.42;
 }
 
-.manage4188-downloads > h2 {
-  margin: 0 0 14px;
+.manage4188-list-heading {
+  margin-bottom: 14px;
+}
+
+.manage4188-list-heading h2 {
+  margin: 0;
   font-size: 20px;
 }
 
