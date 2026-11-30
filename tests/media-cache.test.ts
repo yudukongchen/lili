@@ -170,3 +170,56 @@ test("切换目录后旧分块可读，新缓存写入所选目录，重启后�
     await Promise.all([original, target].map(dir => rm(dir, { recursive: true, force: true })));
   }
 });
+
+test.each(["连接失败", "响应体停滞"])(
+  "播放中段%s时切换同一分块，后续沿用备用线路",
+  async failure => {
+    const original = mock.root;
+    mock.root = await mkdtemp(path.join(tmpdir(), "lili-cache-mirror-"));
+    try {
+      mock.entries = {};
+      installMediaCache();
+      const block = 1024 * 1024;
+      const primary = "https://node.mcdn.bilivideo.cn:8082/audio";
+      const backup = "https://audio.bilivideo.com/mirror";
+      const calls: Array<[string, number]> = [];
+      mock.fetch.mockReset().mockImplementation(async (url, options) => {
+        const start = Number(/^bytes=(\d+)/.exec(options.headers.Range)![1]);
+        calls.push([url, start]);
+        const headers = { "content-range": `bytes ${start}-${start + block - 1}/${3 * block}` };
+        if (url === primary && start === block) {
+          if (failure === "连接失败") throw new Error("连接失败");
+          const body = new ReadableStream({
+            start(controller) {
+              controller.enqueue(new Uint8Array([99]));
+              options.signal.addEventListener("abort", () => controller.error(options.signal.reason), { once: true });
+            },
+          });
+          return new Response(body, { status: 206, headers });
+        }
+        return new Response(new Uint8Array(block).fill(start / block + 1), { status: 206, headers });
+      });
+      const query = new URLSearchParams({ url: primary });
+      query.append("backup", "https://untrusted.invalid/audio");
+      query.append("backup", backup);
+      const req = new Request("lili-audio://media/?" + query);
+      const serve = mock.handle.mock.lastCall![1];
+      const bytes = new Uint8Array(await (await serve(req)).arrayBuffer());
+      expect(bytes.length).toBe(block * 3);
+      expect([bytes[0], bytes[block], bytes[2 * block]]).toEqual([1, 2, 3]);
+      expect(calls).toEqual([
+        [primary, 0],
+        [primary, block],
+        [backup, block],
+        [backup, 2 * block],
+      ]);
+      await (await serve(req)).arrayBuffer();
+      expect(calls).toHaveLength(4);
+    } finally {
+      const root = mock.root;
+      mock.root = original;
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  15000,
+);
