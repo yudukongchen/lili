@@ -67,6 +67,7 @@ export async function getDashUrl(bvid: string, cid: string | number, audioQualit
           cacheTrackKey: dashCacheKey(cid, flacAudio),
           audioCodecs: flacAudio.codecs.toLowerCase(),
           audioBandwidth: flacAudio.bandwidth,
+          audioBackups: flacAudio?.backupUrl ?? flacAudio?.backup_url ?? [],
           audioUrl: flacAudio.baseUrl || flacAudio.backupUrl[0],
           videoUrl,
           videoResolution,
@@ -80,6 +81,7 @@ export async function getDashUrl(bvid: string, cid: string | number, audioQualit
           cacheTrackKey: dashCacheKey(cid, dolbyAudio),
           audioCodecs: dolbyAudio.codecs.toLowerCase(),
           audioBandwidth: dolbyAudio.bandwidth,
+          audioBackups: dolbyAudio?.backupUrl ?? dolbyAudio?.backup_url ?? [],
           audioUrl: dolbyAudio.baseUrl || dolbyAudio.backupUrl?.[0] || "",
           videoUrl,
           videoResolution: `${bestVideoInfo?.width}x${bestVideoInfo?.height}`,
@@ -94,6 +96,7 @@ export async function getDashUrl(bvid: string, cid: string | number, audioQualit
       cacheTrackKey: selectedAudio ? dashCacheKey(cid, selectedAudio) : undefined,
       audioCodecs: selectedAudio?.codecs?.toLowerCase() || "",
       audioBandwidth: selectedAudio?.bandwidth,
+      audioBackups: selectedAudio?.backupUrl ?? selectedAudio?.backup_url ?? [],
       audioUrl: selectedAudio?.baseUrl || selectedAudio?.backupUrl?.[0] || "",
       videoUrl,
       videoResolution,
@@ -122,6 +125,7 @@ export const getAudioUrl = async (sid: number | string) => {
 
   return {
     cacheTrackKey: res?.data ? JSON.stringify(["audio", String(sid), res.data.type, res.data.size]) : undefined,
+    audioBackups: res?.data?.cdns?.slice(1) ?? [],
     audioUrl: res?.data?.cdns?.[0],
     audioCodecs: isFlac ? "flac" : "",
     isLossless: isFlac,

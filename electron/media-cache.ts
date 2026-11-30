@@ -99,8 +99,10 @@ export function installMediaCache() {
     const remote = new URL(source);
     const range = req.headers.get("range");
     const match = range && /^bytes=(\d+)-(\d*)$/.exec(range);
-    const fetchRange = (value: string | null) =>
-      net.fetch(remote.href, {
+    const sources = [...new Set([source, ...params.getAll("backup").filter(isCacheableAudioUrl)])];
+    let preferred = 0;
+    const fetchRange = (value: string | null, url = source, signal = req.signal) =>
+      net.fetch(url, {
         referrer: "https://www.bilibili.com/",
         headers: {
           Referer: "https://www.bilibili.com/",
@@ -110,7 +112,7 @@ export function installMediaCache() {
         },
         cache: "no-store",
         credentials: "omit",
-        signal: req.signal,
+        signal,
         redirect: "error",
       });
     if (range && !match) return fetchRange(range);
@@ -125,6 +127,40 @@ export function installMediaCache() {
       .digest("hex");
     let entry: Entry | undefined = entries[key];
     const firstIndex = Math.floor(start / BLOCK);
+    async function readRange(from: number, url: string, signal: AbortSignal) {
+      const response = await fetchRange(`bytes=${from}-${from + BLOCK - 1}`, url, signal);
+      const span = /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(response.headers.get("content-range") ?? "");
+      if (
+        response.status !== 206 ||
+        !span ||
+        Number(span[1]) !== from ||
+        (entry && entry.total !== Number(span[3])) ||
+        Number(span[2]) !== Math.min(from + BLOCK - 1, Number(span[3]) - 1)
+      ) {
+        await response.body?.cancel();
+        throw new Error("不支持分块读取");
+      }
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (bytes.length !== Number(span[2]) - from + 1) throw new Error("音频分块不完整");
+      return { bytes, total: Number(span[3]), mime: response.headers.get("content-type") || "audio/mp4" };
+    }
+    async function downloadBlock(from: number) {
+      for (let offset = 0; offset < sources.length; offset++) {
+        req.signal.throwIfAborted();
+        const candidate = (preferred + offset) % sources.length;
+        // Bound both connection and body time while another mirror is available.
+        const signal =
+          offset + 1 < sources.length ? AbortSignal.any([req.signal, AbortSignal.timeout(6000)]) : req.signal;
+        try {
+          const block = await readRange(from, sources[candidate], signal);
+          preferred = candidate;
+          return block;
+        } catch (error) {
+          if (req.signal.aborted || offset + 1 === sources.length) throw error;
+        }
+      }
+      throw new Error("没有可用的音频线路");
+    }
     async function getBlock(index: number): Promise<Buffer> {
       if (entry && entries[key] === entry) {
         try {
@@ -133,28 +169,15 @@ export function installMediaCache() {
           if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
         }
       }
-      const from = index * BLOCK;
-      const response = await fetchRange(`bytes=${from}-${from + BLOCK - 1}`);
-      const span = /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(response.headers.get("content-range") ?? "");
-      if (
-        response.status !== 206 ||
-        !span ||
-        Number(span[1]) !== from ||
-        Number(span[2]) !== Math.min(from + BLOCK - 1, Number(span[3]) - 1)
-      ) {
-        await response.body?.cancel();
-        throw new Error("不支持分块读取");
-      }
-      const bytes = Buffer.from(await response.arrayBuffer());
-      if (bytes.length !== Number(span[2]) - from + 1) throw new Error("音频分块不完整");
+      const { bytes, total, mime } = await downloadBlock(index * BLOCK);
       if (!entry) {
         entry = entries[key] ?? {
           id: randomUUID(),
           root: activeRoot,
           title: params.get("title")?.slice(0, 512) || "未知歌曲",
           created: Date.now(),
-          total: Number(span[3]),
-          mime: response.headers.get("content-type") || "audio/mp4",
+          total,
+          mime,
         };
         if (!entries[key]) {
           entries[key] = entry;
@@ -191,6 +214,7 @@ export function installMediaCache() {
     try {
       first = await getBlock(firstIndex);
     } catch {
+      req.signal.throwIfAborted();
       return Response.redirect(remote.href, 307);
     }
     const meta = entry as Entry | undefined;
