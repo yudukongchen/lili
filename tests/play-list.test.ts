@@ -170,6 +170,41 @@ describe("play-list store", () => {
     expect(usePlayList.getState().playId).toBe(firstId);
   });
 
+  test("defaults to P1, swaps parts in place, and expands only on request", async () => {
+    const store = usePlayList.getState;
+    await store().play({ type: "mv", bvid: "BVx", title: "song" });
+    const parts = store().getPlayItem()!.parts!;
+    expect(store().list.map(row => row.cid)).toEqual(["11"]);
+    store().addList([{ type: "audio", sid: 31, title: "next" }]);
+    await store().playParts(parts, "12");
+    expect(store().list.map(row => row.cid ?? row.sid)).toEqual(["12", 31]);
+    await store().play({ type: "mv", bvid: "BVx", title: "song" });
+    expect(store().getPlayItem()?.cid).toBe("11");
+    await store().playParts(parts);
+    await store().playParts(parts);
+    expect(store().list.map(row => row.cid ?? row.sid)).toEqual(["11", "12", 31]);
+    await store().next();
+    expect(store().getPlayItem()?.cid).toBe("12");
+    await store().next();
+    expect(store().getPlayItem()?.sid).toBe(31);
+  });
+
+  test("旧队列 P2 排在 P1 前：恢复 P2，重新点视频则播放 P1", async () => {
+    const base = { type: "mv" as const, bvid: "BVx", title: "人是猫", hasMultiPart: true, totalPage: 2 };
+    const p1 = { ...base, id: "p1", cid: "11", pageIndex: 1 };
+    const p2 = { ...base, id: "p2", cid: "12", pageIndex: 2 };
+    const migrated = await usePlayList.persist.getOptions().migrate!(
+      { list: [p2, { id: "other", type: "audio", sid: 31, title: "next" }, p1], playId: "p2" },
+      0,
+    );
+    usePlayList.setState(migrated);
+    expect(usePlayList.getState().getPlayItem()?.cid).toBe("12");
+    expect(usePlayList.getState().list).toHaveLength(2);
+    await usePlayList.getState().play({ type: "mv", bvid: "BVx", title: "人是猫" });
+    expect(usePlayList.getState().getPlayItem()?.cid).toBe("11");
+    expect(usePlayList.getState().list).toHaveLength(2);
+  });
+
   test("random mode keeps pages order", async () => {
     const s = usePlayList.getState();
     await s.init();

@@ -21,6 +21,7 @@ import { usePlayProgress } from "./play-progress";
 export type PlayDataType = "mv" | "audio";
 
 export interface PlayData {
+  parts?: PlayData[];
   id: string;
   /** 视频标题 */
   title: string;
@@ -119,6 +120,7 @@ interface Action {
 
   init: VoidFunction;
   play: (params: PlayItem) => Promise<void>;
+  playParts: (parts: PlayData[], selectedCid?: string) => Promise<void>;
   playListItem: (id: string) => Promise<void>;
   playList: (items: PlayItem[]) => Promise<void>;
   addToNext: (item: PlayItem) => void;
@@ -136,7 +138,7 @@ interface Action {
 
 const idGenerator = () => `${Date.now()}${uniqueId()}`;
 
-const getMVData = async (bvid: string) => {
+export const getMVData = async (bvid: string) => {
   const res = await getWebInterfaceView({ bvid });
   const hasMultiPart = (res?.data?.pages?.length ?? 0) > 1;
 
@@ -162,6 +164,11 @@ const getMVData = async (bvid: string) => {
       duration: item.duration,
     })) || []
   );
+};
+
+const selectVideoPart = (parts: PlayData[], cid?: string): PlayData[] => {
+  const selected = cid ? parts.find(part => part.cid === cid) : parts[0];
+  return selected ? [{ ...selected, parts: parts.length > 1 ? parts : undefined }] : [];
 };
 
 const getAudioData = async (sid: number) => {
@@ -632,8 +639,29 @@ export const usePlayList = create<State & Action>()(
           const sanitizedTitle = sanitizeTitle(title);
           const candidate = { type, bvid, sid, source, id };
 
+          const matches = (row?: PlayData) =>
+            isSame(row, candidate) &&
+            (source === "local" ||
+              type !== "mv" ||
+              (cid ? row?.cid === cid : !row?.cid || row.pageIndex === 1 || row.hasMultiPart === false));
+          const existItem = list.find(matches);
+          const existingVideo =
+            !existItem && source !== "local" && type === "mv" && bvid && list.find(row => isSame(row, candidate));
+          if (existingVideo) {
+            const parts = existingVideo.parts ?? (await getMVData(bvid!));
+            const [selected] = selectVideoPart(parts, cid);
+            if (!selected) return;
+            set(state => {
+              const index = state.list.findIndex(row => row.id === existingVideo.id);
+              if (index < 0) return;
+              state.list[index] = selected;
+              state.playId = selected.id;
+              if (state.nextId === existingVideo.id) state.nextId = undefined;
+            });
+            return;
+          }
           // 当前正在播放，如果暂停了则播放
-          if (isSame(currentItem, candidate)) {
+          if (matches(currentItem)) {
             if (audio.paused) {
               await ensureAudioSrcValid();
               await playAudioSafely();
@@ -642,7 +670,6 @@ export const usePlayList = create<State & Action>()(
           }
 
           // 列表已存在
-          const existItem = list?.find(item => isSame(item, candidate));
           if (existItem) {
             set({ playId: existItem.id });
             try {
@@ -683,7 +710,7 @@ export const usePlayList = create<State & Action>()(
           // 补充缺失信息
           if (!isLocal && (!cover || !ownerName || !ownerMid)) {
             if (type === "mv" && bvid) {
-              playItem = await getMVData(bvid);
+              playItem = selectVideoPart(await getMVData(bvid), cid);
             }
 
             if (type === "audio" && sid) {
@@ -701,6 +728,34 @@ export const usePlayList = create<State & Action>()(
             state.list = [...state.list, ...playItem];
             state.playId = nextPlayItem.id;
           });
+        },
+        playParts: async (parts, selectedCid) => {
+          const current = get().getPlayItem();
+          if (!current?.bvid || !parts.length || parts.some(part => part.bvid !== current.bvid)) return;
+          const selected = selectedCid
+            ? selectVideoPart(parts, selectedCid)
+            : parts.map((part, i) => ({ ...part, parts: i === 0 ? parts : undefined }));
+          if (!selected.length) return;
+          const first = selected[0];
+          const keepCurrent = first.cid === current.cid;
+          set(state => {
+            const index = state.list.findIndex(row => row.id === current.id);
+            const otherVideo = (row: PlayData) => row.bvid !== current.bvid;
+            const before = state.list.slice(0, index).filter(otherVideo);
+            const after = state.list.slice(index + 1).filter(otherVideo);
+            if (keepCurrent) selected[0] = { ...current, parts };
+            state.list = [...before, ...selected, ...after];
+            state.playId = selected[0].id;
+            if (!selectedCid || !state.list.some(row => row.id === state.nextId)) state.nextId = undefined;
+            if (!selectedCid && (state.playMode === PlayMode.Random || state.playMode === PlayMode.Single)) {
+              state.playMode = PlayMode.Sequence;
+              audio.loop = false;
+            }
+          });
+          if (keepCurrent && audio.paused) {
+            await ensureAudioSrcValid();
+            await playAudioSafely();
+          }
         },
         playListItem: async (id: string) => {
           if (get().playId === id) {
@@ -880,7 +935,7 @@ export const usePlayList = create<State & Action>()(
                 ];
           if (source !== "local" && (!cover || !ownerName || !ownerMid)) {
             if (type === "mv" && bvid) {
-              nextPlayItem = await getMVData(bvid);
+              nextPlayItem = selectVideoPart(await getMVData(bvid), cid);
             }
 
             if (type === "audio" && sid) {
@@ -1048,6 +1103,32 @@ export const usePlayList = create<State & Action>()(
     }),
     {
       name: "play-list-store",
+      version: 1,
+      migrate: persisted => {
+        const old = persisted as Omit<State, "isPlaying">;
+        if (!Array.isArray(old.list)) return old;
+        const groups = new Map<string, PlayData[]>();
+        for (const row of old.list) {
+          if (!row.hasMultiPart || !row.bvid) continue;
+          const group = groups.get(row.bvid) ?? [];
+          group.push(row);
+          groups.set(row.bvid, group);
+        }
+        const emitted = new Set<string>();
+        const list = old.list.flatMap(row => {
+          const group = row.bvid && groups.get(row.bvid);
+          if (!group || !row.hasMultiPart || group.length < 2) return [row];
+          if (emitted.has(row.bvid!)) return [];
+          emitted.add(row.bvid!);
+          const selected =
+            group.find(part => part.id === old.playId) ?? group.find(part => part.pageIndex === 1) ?? row;
+          const ordered = group.toSorted((a, b) => (a.pageIndex ?? 0) - (b.pageIndex ?? 0));
+          const complete =
+            ordered.length === selected.totalPage && ordered.every((part, i) => part.pageIndex === i + 1);
+          return [complete ? { ...selected, parts: ordered } : selected];
+        });
+        return { ...old, list, nextId: list.some(row => row.id === old.nextId) ? old.nextId : undefined };
+      },
       partialize: state => ({
         isMuted: state.isMuted,
         volume: state.volume,
@@ -1161,6 +1242,7 @@ usePlayList.subscribe(async (state, prevState) => {
       if (playItem?.type === "mv") {
         if (playItem?.bvid && playItem?.cid) {
           const mvPlayData = await getDashUrl(playItem.bvid, playItem.cid);
+          if (usePlayList.getState().playId !== playItem.id) return;
           if (mvPlayData?.audioUrl) {
             resetAudioAndPlay(mvPlayData.audioUrl, playItem, mvPlayData);
 
@@ -1193,9 +1275,10 @@ usePlayList.subscribe(async (state, prevState) => {
           }
         } else if (playItem?.bvid) {
           const mvData = await getMVData(playItem.bvid);
-          const [firstMV, ...restMV] = mvData;
+          const [firstMV] = selectVideoPart(mvData);
           if (firstMV?.cid) {
             const mvPlayData = await getDashUrl(playItem.bvid, firstMV.cid);
+            if (usePlayList.getState().playId !== playItem.id) return;
             if (mvPlayData?.audioUrl) {
               resetAudioAndPlay(mvPlayData.audioUrl, firstMV, mvPlayData);
 
@@ -1207,22 +1290,17 @@ usePlayList.subscribe(async (state, prevState) => {
 
               usePlayList.setState(state => {
                 const listItemIndex = state.list.findIndex(item => item.id === state.playId);
-                state.list.splice(
-                  listItemIndex,
-                  1,
-                  {
-                    ...firstMV,
-                    ...{
-                      audioUrl: mvPlayData?.audioUrl,
-                      cacheTrackKey: mvPlayData.cacheTrackKey,
-                      audioBackups: mvPlayData.audioBackups,
-                      videoUrl: mvPlayData?.videoUrl,
-                      isLossless: mvPlayData?.isLossless,
-                      isDolby: mvPlayData?.isDolby,
-                    },
+                state.list.splice(listItemIndex, 1, {
+                  ...firstMV,
+                  ...{
+                    audioUrl: mvPlayData?.audioUrl,
+                    cacheTrackKey: mvPlayData.cacheTrackKey,
+                    audioBackups: mvPlayData.audioBackups,
+                    videoUrl: mvPlayData?.videoUrl,
+                    isLossless: mvPlayData?.isLossless,
+                    isDolby: mvPlayData?.isDolby,
                   },
-                  ...restMV,
-                );
+                });
                 state.playId = firstMV.id;
               });
             } else {

@@ -437,10 +437,44 @@
 }
 
 .np4188-lyrics > span,
-.np4188-queue > span {
+.np4188-queue > span,
+.np4188-parts-heading > span {
   font-size: 11px;
   color: var(--lili-4188-text-muted);
   letter-spacing: 0.06em;
+}
+
+.np4188-parts-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px;
+}
+
+.np4188-play-parts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  min-height: 30px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--lili-4188-surface-elevated);
+  color: var(--lili-4188-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.np4188-play-parts:hover,
+.np4188-play-parts:focus-visible {
+  background: var(--lili-4188-surface-hover);
+  color: var(--lili-4188-text-primary);
+}
+
+.np4188-play-parts:focus-visible {
+  outline: 2px solid currentcolor;
+  outline-offset: 1px;
 }
 
 .np4188-lyrics p {
