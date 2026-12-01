@@ -4,7 +4,7 @@ import { formatDuration } from "@/common/utils/time";
 
 export const getQueueIdentity = (item: PlayData) => {
   if (item.source === "local") return `local:${item.id}`;
-  if (item.type === "mv") return `mv:${item.bvid}`;
+  if (item.type === "mv") return item.cid ? `mv:${item.bvid}:${item.cid}` : `mv:${item.bvid}`;
   return `audio:${item.sid}`;
 };
 

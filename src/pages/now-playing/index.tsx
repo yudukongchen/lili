@@ -23,7 +23,7 @@ import { getActiveLyricIndex } from "@/components/lyrics/model";
 import { useTrackFallback } from "@/components/lyrics/use-track-fallback";
 import { useTrackLyrics } from "@/components/lyrics/use-track-lyrics";
 import { buildQueueViewModel } from "@/features/player/queue";
-import { usePlayList } from "@/store/play-list";
+import { getMVData, usePlayList, type PlayData } from "@/store/play-list";
 import { usePlayProgress } from "@/store/play-progress";
 import { NOW_PLAYING_PAGE_FIXTURE_NAME, SCREEN_10_NOW_PLAYING_FIXTURE } from "@/ui/fixtures/screen-10-now-playing";
 import { Artwork } from "@/ui/primitives/artwork";
@@ -77,14 +77,23 @@ const NowPlayingPage = () => {
   const currentTime = usePlayProgress(s => s.currentTime);
   const item = useMemo(() => list.find(row => row.id === playId), [list, playId]);
   const queue = useMemo(() => buildQueueViewModel(list, playId, nextId), [list, nextId, playId]);
-  // 分P：多 P 视频播放时所有分 P 都在队列里（store/play-list 的 getMVData），
-  // 按 bvid 聚拢即分 P 列表。单 P 视频不展示该页签。
-  const parts = useMemo(() => {
-    if (!item?.hasMultiPart || !item.bvid) return [];
-    return list
-      .filter(row => row.type === "mv" && row.bvid === item.bvid)
-      .toSorted((a, b) => (a.pageIndex ?? 0) - (b.pageIndex ?? 0));
-  }, [list, item]);
+  const [loadedParts, setLoadedParts] = useState<PlayData[]>([]);
+  const storedParts = item?.parts ?? list.find(row => row.bvid === item?.bvid && row.parts)?.parts;
+  const lookupBvid =
+    !isFixture && item?.type === "mv" && !storedParts && item.hasMultiPart !== false ? item.bvid : undefined;
+  useEffect(() => {
+    if (!lookupBvid) return;
+    let active = true;
+    getMVData(lookupBvid)
+      .then(parts => {
+        if (active) setLoadedParts(parts);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [lookupBvid]);
+  const parts = storedParts ?? (loadedParts[0]?.bvid === item?.bvid ? loadedParts : []);
   const {
     lines: lyricLines,
     source: lyricSource,
@@ -291,11 +300,26 @@ const NowPlayingPage = () => {
               播放队列<em>{queue.length}</em>
             </button>
           </div>
-          {sideView === "parts" ? (
+          {sideView === "parts" && parts.length > 1 ? (
             <div className="np4188-queue">
-              <span>分P 列表</span>
+              <div className="np4188-parts-heading">
+                <span>分 P 列表</span>
+                <button
+                  type="button"
+                  className="np4188-play-parts"
+                  onClick={() => void usePlayList.getState().playParts(parts)}
+                >
+                  <RiOrderPlayLine size={15} aria-hidden="true" />
+                  按顺序连播全部 {parts.length} P
+                </button>
+              </div>
               {parts.map(row => (
-                <button key={row.id} type="button" onClick={() => void usePlayList.getState().playListItem(row.id)}>
+                <button
+                  key={row.id}
+                  type="button"
+                  aria-current={row.cid === item?.cid ? "true" : undefined}
+                  onClick={() => void usePlayList.getState().playParts(parts, row.cid)}
+                >
                   <b>{String(row.pageIndex ?? 0).padStart(2, "0")}</b>
                   {row.pageCover || row.cover ? <img src={row.pageCover || row.cover} alt="" /> : <i />}
                   <span>
@@ -306,7 +330,7 @@ const NowPlayingPage = () => {
                 </button>
               ))}
             </div>
-          ) : sideView === "lyrics" ? (
+          ) : sideView !== "queue" ? (
             <div
               className="np4188-lyrics"
               ref={lyricsRef}
