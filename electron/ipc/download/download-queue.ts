@@ -56,7 +56,7 @@ export class DownloadQueue {
     }
   }
 
-  public addTask(mediaInfo: MediaDownloadInfo) {
+  private enqueue(mediaInfo: MediaDownloadInfo) {
     const id = randomUUID();
     const controller = new AbortController();
     const taskData: FullMediaDownloadTask = {
@@ -76,29 +76,36 @@ export class DownloadQueue {
     this.taskMap.set(id, core);
     this.controllerMap.set(id, controller);
     this.queueTask(core);
+  }
+
+  public addTask(mediaInfo: MediaDownloadInfo) {
+    this.enqueue(mediaInfo);
     this.broadcast({ type: "full" });
   }
 
   public addTasks(mediaInfos: MediaDownloadInfo[]) {
-    mediaInfos.forEach(mediaInfo => this.addTask(mediaInfo));
+    mediaInfos.forEach(mediaInfo => this.enqueue(mediaInfo));
+    if (mediaInfos.length) this.broadcast({ type: "full" });
   }
 
   // 缺少分集 id，需要获取视频分集信息
   private async getVideoPages(core: DownloadCore) {
     if (core.bvid && !core.cid) {
+      const signal = core.abortSignal;
       const pages = await getVideoPages(core.bvid);
+      signal?.throwIfAborted();
       if (pages.length > 0) {
         if (pages.length === 1) {
           core.cid = pages[0].cid;
         } else {
-          pages.forEach(page =>
-            this.addTask({
+          this.addTasks(
+            pages.map(page => ({
               outputFileType: core.outputFileType,
               bvid: core.bvid,
               cid: page.cid,
               title: page.title,
-              cover: page.cover,
-            }),
+              cover: core.cover,
+            })),
           );
           await this.cancelTask(core.id);
         }
@@ -108,23 +115,31 @@ export class DownloadQueue {
     }
   }
 
-  private queueTask(core: DownloadCore) {
-    this.queue.add(
-      async () => {
-        await this.getVideoPages(core);
+  private queueTask(core: DownloadCore, resume = false) {
+    const signal = core.abortSignal;
+    this.queue
+      .add(
+        async () => {
+          await this.getVideoPages(core);
+          if (signal?.aborted) return;
 
-        core.removeAllListeners("update");
-        core.on("update", updateData => {
-          this.pendingUpdates.set(core.id!, updateData);
-          this.flushUpdates();
-        });
+          core.removeAllListeners("update");
+          core.on("update", updateData => {
+            this.pendingUpdates.set(core.id!, updateData);
+            this.flushUpdates();
+          });
 
-        await core.start();
-      },
-      {
-        signal: core.abortSignal,
-      },
-    );
+          if (resume) await core.resume();
+          else await core.start();
+        },
+        { signal },
+      )
+      .catch(error => {
+        if (signal?.aborted || !this.taskMap.has(core.id)) return;
+        core.status = "failed";
+        core.error = error instanceof Error ? error.message : String(error);
+        this.broadcast({ type: "full" });
+      });
   }
 
   public pauseTask(id: string) {
@@ -147,23 +162,7 @@ export class DownloadQueue {
       core.abortSignal = newController.signal;
       this.controllerMap.set(id, newController);
 
-      this.queue.add(
-        async () => {
-          await this.getVideoPages(core);
-
-          // 重新绑定监听器，防止丢失或重复
-          core.removeAllListeners("update");
-          core.on("update", (updateData: any) => {
-            this.pendingUpdates.set(core.id!, updateData);
-            this.flushUpdates();
-          });
-
-          await core.resume();
-        },
-        {
-          signal: core.abortSignal,
-        },
-      );
+      this.queueTask(core, true);
     }
   }
 
@@ -225,7 +224,6 @@ export class DownloadQueue {
     this.controllerMap.forEach(controller => controller.abort());
     this.taskMap.forEach(core => {
       core.removeAllListeners();
-      core.chunkQueue?.clear();
     });
     const tasksObject: Record<string, FullMediaDownloadTask> = {};
     this.taskMap.forEach((core, id) => {

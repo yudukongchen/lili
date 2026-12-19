@@ -3,7 +3,7 @@ import { memo, useRef, useState, type MouseEvent } from "react";
 import { twMerge } from "tailwind-merge";
 
 import { formatDuration } from "@/common/utils/time";
-import { useNowPlaying } from "@/features/player/now-playing";
+import { useNowPlayingTime } from "@/features/player/now-playing";
 import { usePlayerActions } from "@/features/player/use-player-actions";
 
 interface Props {
@@ -27,7 +27,7 @@ const MusicPlayProgress = memo(({ isDisabled, className }: Props) => {
   const [hovered, setHovered] = useState(false);
   const [cursorX, setCursorX] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
-  const { currentTime, duration } = useNowPlaying();
+  const { currentTime, duration } = useNowPlayingTime();
   const { seek } = usePlayerActions();
 
   const percent = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;

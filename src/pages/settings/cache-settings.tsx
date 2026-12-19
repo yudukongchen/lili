@@ -15,16 +15,15 @@ export default function CacheSettings() {
   const [date, setDate] = useState("");
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
-  async function search(query: string, day: string) {
+  const [filter, setFilter] = useState({ name: "", date: "" });
+  const filtered = rows.filter(
+    row => row.title.toLowerCase().includes(filter.name) && (!filter.date || dateKey(row.created) === filter.date),
+  );
+  async function refresh() {
     setBusy(true);
     setError("");
     try {
-      const all = await window.electron.listMediaCache();
-      setRows(
-        all.filter(
-          r => r.title.toLowerCase().includes(query.trim().toLowerCase()) && (!day || day === dateKey(r.created)),
-        ),
-      );
+      setRows((await window.electron.listMediaCache()) ?? []);
       setSelected([]);
     } catch {
       setError("读取缓存失败，请重试。");
@@ -33,7 +32,7 @@ export default function CacheSettings() {
     }
   }
   useEffect(() => {
-    void search("", "");
+    void refresh();
     window.electron
       .getMediaCacheDirectory()
       .then(setDirectory)
@@ -54,9 +53,9 @@ export default function CacheSettings() {
     setBusy(true);
     try {
       await window.electron.removeMediaCache(selected);
-      await search(name, date);
+      await refresh();
     } catch {
-      await search(name, date);
+      await refresh();
       setError("部分缓存未能删除，请重试。");
     }
   }
@@ -81,7 +80,11 @@ export default function CacheSettings() {
           className="flex flex-wrap items-end gap-3"
           onSubmit={e => {
             e.preventDefault();
-            if (!busy) void search(name, date);
+            if (!busy) {
+              setFilter({ name: name.trim().toLowerCase(), date });
+              setSelected([]);
+              if (error) void refresh();
+            }
           }}
         >
           <Input
@@ -122,9 +125,9 @@ export default function CacheSettings() {
                   <input
                     type="checkbox"
                     aria-label="选择全部搜索结果"
-                    disabled={busy || !rows.length}
-                    checked={!!rows.length && selected.length === rows.length}
-                    onChange={e => setSelected(e.target.checked ? rows.map(r => r.id) : [])}
+                    disabled={busy || !filtered.length}
+                    checked={!!filtered.length && selected.length === filtered.length}
+                    onChange={e => setSelected(e.target.checked ? filtered.map(r => r.id) : [])}
                   />
                 </th>
                 <th>歌曲名称</th>
@@ -133,7 +136,7 @@ export default function CacheSettings() {
               </tr>
             </thead>
             <tbody>
-              {rows.map(r => (
+              {filtered.map(r => (
                 <tr key={r.id} className="border-divider border-t">
                   <td className="p-2">
                     <input
@@ -162,7 +165,7 @@ export default function CacheSettings() {
             </tbody>
           </table>
         </div>
-        {!rows.length && !error && (
+        {!filtered.length && !error && (
           <p role="status" className="text-default-500 py-4 text-center">
             {busy ? "正在读取缓存…" : "没有符合条件的缓存"}
           </p>

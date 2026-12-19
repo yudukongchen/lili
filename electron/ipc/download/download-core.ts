@@ -1,15 +1,16 @@
 import { app } from "electron";
 import log from "electron-log";
 import got from "got";
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import PQueue from "p-queue";
 
 import type { FullMediaDownloadTask, MediaDownloadChunk } from "./types";
 
+import { selectVideoStream, videoStreamUrl } from "../../../shared/video-stream";
 import { UserAgent } from "../../network/user-agent";
 import { appSettingsStore } from "../../store";
 import { sanitizeFilename } from "../../utils";
@@ -20,6 +21,8 @@ import { ensureDir, getStreamAudioBandwidth, isUrlValid, removeDirOrFile, sortAu
 
 const ChunkSize = 10 * 1024 * 1024; // 10MB
 const TempRootDir = path.join(os.tmpdir(), "lili-temp-downloader");
+
+class RangeUnsupported extends Error {}
 
 export class DownloadCore extends EventEmitter {
   public id: string;
@@ -54,13 +57,13 @@ export class DownloadCore extends EventEmitter {
   public chunks: MediaDownloadChunk[] = [];
   public error?: string;
   public abortSignal?: AbortSignal;
-  public chunkQueue?: PQueue;
 
   constructor(task: FullMediaDownloadTask) {
     super();
     this.id = task.id;
     this.saveDir = appSettingsStore.get("appSettings.downloadPath") || app.getPath("downloads");
     Object.assign(this, task);
+    if (!task.tempDir || this.tempDir === TempRootDir) this.tempDir = path.join(TempRootDir, this.id);
     if (!this.title.trim()) {
       this.title = `lili下载-${this.id}`;
     }
@@ -142,7 +145,6 @@ export class DownloadCore extends EventEmitter {
     switch (this.status) {
       case "downloading":
         this.status = "downloadPaused";
-        this.chunkQueue?.clear();
         break;
       case "merging":
         this.status = "mergePaused";
@@ -191,7 +193,6 @@ export class DownloadCore extends EventEmitter {
 
   public async cancel(): Promise<void> {
     this.removeAllListeners();
-    this.chunkQueue?.clear();
     this.chunks = [];
     await this.deleteChunkFiles();
     await this.deleteTempFiles();
@@ -215,8 +216,6 @@ export class DownloadCore extends EventEmitter {
       });
 
       const audioList = sortAudio(dashData?.data?.dash?.audio ?? []);
-      const bestVideoInfo = dashData?.data?.dash?.video?.[0];
-      const videoUrl = bestVideoInfo?.baseUrl || bestVideoInfo?.backupUrl?.[0];
       const flacAudio = dashData?.data?.dash?.flac?.audio;
       const dolbyAudio = dashData?.data?.dash?.dolby?.audio?.[0];
       this.audioUrl =
@@ -229,9 +228,11 @@ export class DownloadCore extends EventEmitter {
       this.audioCodecs = flacAudio?.codecs || dolbyAudio?.codecs || audioList[0]?.codecs;
       this.audioBandwidth = flacAudio?.bandwidth || dolbyAudio?.bandwidth || audioList[0]?.bandwidth;
       if (this.outputFileType === "video") {
-        this.videoUrl = videoUrl;
-        this.videoResolution = `${bestVideoInfo?.width}*${bestVideoInfo?.height}`;
-        const frameRate = bestVideoInfo?.frameRate || bestVideoInfo?.frame_rate;
+        const resumeResolution = this.chunks.some(chunk => chunk.type === "video") ? this.videoResolution : undefined;
+        const video = selectVideoStream(dashData?.data?.dash?.video, resumeResolution);
+        this.videoUrl = videoStreamUrl(video);
+        this.videoResolution = video ? `${video.width}*${video.height}` : undefined;
+        const frameRate = video?.frameRate || video?.frame_rate;
         this.videoFrameRate = frameRate ? String(Math.floor(Number(frameRate))) : "";
       }
     }
@@ -392,125 +393,87 @@ export class DownloadCore extends EventEmitter {
     }
   }
 
-  private async processDownload({
-    type,
-    destPath,
-    range,
-    offset = 0,
-  }: {
-    type: MediaDownloadOutputFileType;
-    destPath: string;
-    range?: { start: number; end: number };
-    offset?: number;
-  }): Promise<void> {
+  private async writeDownload(chunk: MediaDownloadChunk, offset: number, signal: AbortSignal, full = false) {
+    const { type, start, end } = chunk;
     const url = type === "audio" ? this.audioUrl : this.videoUrl;
     if (!url) throw new Error(`${type} url is missing`);
-
-    const headers: Record<string, string> = { ...this.getHeaders() };
-    if (range) {
-      headers.Range = `bytes=${range.start + offset}-${range.end}`;
-    }
-
+    const total = type === "audio" ? this.audioTotalBytes : this.videoTotalBytes;
+    const from = start + offset;
     const stream = got.stream(url, {
-      method: "GET",
-      headers,
-      signal: this.abortSignal,
-      retry: { limit: 3 },
+      headers: { ...this.getHeaders(), ...(full ? {} : { Range: `bytes=${from}-${end}` }) },
+      signal,
+      decompress: false,
     });
-
-    stream.on("data", bf => {
-      this.downloadedBytes += bf.length;
-      this.downloadProgress =
-        this.totalBytes && this.downloadedBytes ? Math.round((this.downloadedBytes / this.totalBytes) * 100) : 0;
-      this.emitUpdate();
-    });
-
-    await pipeline(stream, fs.createWriteStream(destPath, { flags: offset > 0 ? "a" : "w" }), {
-      signal: this.abortSignal,
-    });
-  }
-
-  private async downloadChunks(): Promise<void> {
-    this.chunkQueue = new PQueue({ concurrency: 5 });
-    // 重置已下载字节数，重新计算
-    this.downloadedBytes = 0;
-
-    for (let i = 0; i < this.chunks.length; i++) {
-      const chunk = this.chunks[i];
-      const chunkPath = path.join(this.tempDir, chunk.name);
-
-      let currentSize = 0;
-      if (fs.existsSync(chunkPath)) {
-        const stat = fs.statSync(chunkPath);
-        currentSize = stat.size;
+    try {
+      const [response] = await once(stream, "response");
+      if (!full && response.statusCode === 200) throw new RangeUnsupported();
+      if (
+        full
+          ? response.statusCode !== 200
+          : response.statusCode !== 206 ||
+            response.headers["content-range"]?.toLowerCase() !== `bytes ${from}-${end}/${total}`
+      ) {
+        throw new Error("下载响应的字节范围与请求不符");
       }
-
-      const expectedSize = chunk.end - chunk.start + 1;
-
-      // 校验chunk大小
-      if (currentSize > expectedSize) {
-        // 大小异常，删除重下
-        await removeDirOrFile(chunkPath);
-        currentSize = 0;
-      } else if (currentSize === expectedSize) {
-        // 已完成
-        this.downloadedBytes += currentSize;
-        chunk.done = true;
-        this.emitUpdate();
-        continue;
-      }
-
-      // 累加已存在的字节数（可能是部分下载）
-      this.downloadedBytes += currentSize;
-
-      this.chunkQueue?.add(() =>
-        this.downloadChunk({
-          type: chunk.type,
-          name: chunk.name,
-          start: chunk.start,
-          end: chunk.end,
-          destPath: chunkPath,
-          offset: currentSize,
-        }),
-      );
-    }
-
-    await new Promise<void>((resolve, reject) => {
-      const errorHandler = (error: Error) => {
-        this.chunkQueue?.clear();
-        this.chunkQueue?.off("error", errorHandler);
-        reject(error);
-      };
-
-      this.chunkQueue?.on("error", errorHandler);
-
-      this.chunkQueue?.onIdle().then(() => {
-        this.chunkQueue?.off("error", errorHandler);
-        resolve();
+      const expected = end - from + 1;
+      let received = 0;
+      const counter = new Transform({
+        transform: (data, _, callback) => {
+          received += data.length;
+          if (received > expected) return callback(new Error("下载数据超出预期长度"));
+          this.downloadedBytes += data.length;
+          this.downloadProgress = Math.round((this.downloadedBytes / this.totalBytes) * 100);
+          this.emitUpdate();
+          callback(null, data);
+        },
       });
-    });
+      const file = path.join(this.tempDir, chunk.name);
+      await pipeline(stream, counter, fs.createWriteStream(file, { flags: offset ? "a" : "w" }), { signal });
+      if (received !== expected) throw new Error("下载数据不完整");
+      chunk.done = true;
+    } finally {
+      stream.destroy();
+    }
   }
 
-  private async downloadChunk({
-    type,
-    name,
-    start,
-    end,
-    destPath,
-    offset = 0,
-  }: {
-    type: MediaDownloadOutputFileType;
-    name: string;
-    start: number;
-    end: number;
-    destPath: string;
-    offset?: number;
-  }): Promise<void> {
-    await this.processDownload({ type, destPath, range: { start, end }, offset });
-
-    const chunkIndex = this.chunks.findIndex(c => c.name === name);
-    if (chunkIndex > -1) {
-      this.chunks[chunkIndex].done = true;
+  private async downloadChunks() {
+    this.downloadedBytes = 0;
+    const taskSignal = this.abortSignal;
+    for (const type of ["audio", "video"] as const) {
+      const chunks = this.chunks.filter(chunk => chunk.type === type);
+      if (!chunks.length) continue;
+      const before = this.downloadedBytes;
+      const controller = new AbortController();
+      const signal = taskSignal ? AbortSignal.any([taskSignal, controller.signal]) : controller.signal;
+      const pending = chunks.values();
+      const worker = async () => {
+        for (const chunk of pending) {
+          signal.throwIfAborted();
+          const file = path.join(this.tempDir, chunk.name);
+          const expected = chunk.end - chunk.start + 1;
+          const stat = await fs.promises.stat(file).catch((error: NodeJS.ErrnoException) => {
+            if (error.code !== "ENOENT") throw error;
+            return undefined;
+          });
+          const offset = stat && stat.size <= expected ? stat.size : 0;
+          this.downloadedBytes += offset;
+          if (offset === expected) chunk.done = true;
+          else await this.writeDownload(chunk, offset, signal);
+        }
+      };
+      const workers = Array.from({ length: Math.min(5, chunks.length) }, worker);
+      try {
+        await Promise.all(workers);
+      } catch (error) {
+        controller.abort();
+        await Promise.allSettled(workers);
+        taskSignal?.throwIfAborted();
+        if (!(error instanceof RangeUnsupported)) throw error;
+        const full = { type, name: `${type}.full`, start: 0, end: chunks[chunks.length - 1].end, done: false };
+        this.downloadedBytes = before;
+        await this.writeDownload(full, 0, taskSignal ?? new AbortController().signal, true);
+        this.chunks = [...this.chunks.filter(chunk => chunk.type !== type), full];
+      }
     }
   }
 

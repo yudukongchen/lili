@@ -22,7 +22,7 @@ export interface TrackFallback {
 }
 
 /**
- * 无歌词时的降级内容：视频简介 + 同 UP 主投稿。
+ * 播放页「视频信息」标签的内容：视频简介 + 同 UP 主投稿。
  *
  * 数据来源均为现有接口，不虚构：
  * - 简介：x/web-interface/view 的 desc（mv）/ song/info 的 intro（audio）
@@ -37,7 +37,10 @@ export const useTrackFallback = (item: PlayData | undefined): TrackFallback => {
     let cancelled = false;
     setDesc("");
     setPosts([]);
-    if (!item) return;
+    if (!item) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
 
     const load = async () => {
@@ -53,7 +56,7 @@ export const useTrackFallback = (item: PlayData | undefined): TrackFallback => {
               return res?.data?.intro ?? "";
             }
             return "";
-          })(),
+          })().catch(() => ""),
           (async (): Promise<FallbackPost[]> => {
             if (!item.ownerMid) return [];
             const res = await getSpaceWbiArcSearch({ mid: item.ownerMid, ps: 6, pn: 1 });
@@ -61,13 +64,11 @@ export const useTrackFallback = (item: PlayData | undefined): TrackFallback => {
               .filter(v => v.bvid && v.bvid !== item.bvid)
               .slice(0, 5)
               .map(v => ({ bvid: v.bvid, title: v.title, cover: v.pic, duration: v.length }));
-          })(),
+          })().catch(() => []),
         ]);
         if (cancelled) return;
         setDesc(descResult.trim());
         setPosts(postsResult);
-      } catch {
-        // 降级内容拿不到就保持空，UI 只展示「暂未匹配到歌词」
       } finally {
         if (!cancelled) setLoading(false);
       }

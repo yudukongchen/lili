@@ -115,6 +115,24 @@ describe("DownloadQueue", () => {
     );
   });
 
+  test("broadcasts a batch once", () => {
+    const { queue, send } = createQueue();
+    queue.addTasks([1, 2, 3].map(sid => ({ outputFileType: "audio", title: String(sid), sid })));
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(queue.getTaskList()).toHaveLength(3);
+  });
+
+  test("reports a failed episode lookup", async () => {
+    const { queue } = createQueue();
+    queue.addTask({ outputFileType: "audio", title: "track", bvid: "BV1" });
+    await vi.waitFor(() =>
+      expect(queue.getTaskList()[0]).toMatchObject({
+        status: "failed",
+        error: "无法获取视频分集信息",
+      }),
+    );
+  });
+
   test("pauses and resumes an existing task", async () => {
     const { queue } = createQueue();
     queue.addTask({ outputFileType: "audio", title: "track", sid: 10 });

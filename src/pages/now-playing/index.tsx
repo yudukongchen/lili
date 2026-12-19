@@ -29,7 +29,7 @@ import { NOW_PLAYING_PAGE_FIXTURE_NAME, SCREEN_10_NOW_PLAYING_FIXTURE } from "@/
 import { Artwork } from "@/ui/primitives/artwork";
 
 type MainView = "cover" | "video";
-type SideView = "lyrics" | "parts" | "queue";
+type SideView = "info" | "lyrics" | "parts" | "queue";
 const MODE_LABEL: Record<PlayMode, string> = {
   [PlayMode.Sequence]: "顺序播放",
   [PlayMode.Loop]: "列表循环",
@@ -156,9 +156,7 @@ const NowPlayingPage = () => {
       programmaticScroll.current = false;
     }, 600);
   }, [activeLyricIndex, sideView]);
-  // 无歌词降级：歌词加载完成且为空时，才拉简介与同 UP 主投稿。
-  const showFallback = !isFixture && !lyricsLoading && lyrics.length === 0;
-  const fallback = useTrackFallback(showFallback ? item : undefined);
+  const info = useTrackFallback(sideView === "info" && !isFixture && item?.source !== "local" ? item : undefined);
   const handleSeek = (event: MouseEvent<HTMLButtonElement>) => {
     if (disabled || resolvedDuration <= 0) return;
     const bounds = event.currentTarget.getBoundingClientRect();
@@ -251,8 +249,8 @@ const NowPlayingPage = () => {
             type="button"
             className="np4188-side-toggle"
             onClick={() => setVideoSideOpen(true)}
-            aria-label="打开歌词与队列面板"
-            title="歌词 / 分P / 播放队列"
+            aria-label="打开播放详情面板"
+            title="歌词 / 视频信息 / 分P / 播放队列"
           >
             <RiListCheck2 />
           </button>
@@ -279,9 +277,20 @@ const NowPlayingPage = () => {
             <button
               type="button"
               className={sideView === "lyrics" ? "is-active" : ""}
-              onClick={() => setSideView("lyrics")}
+              onClick={() => {
+                userScrollPauseUntil.current = 0;
+                setSideView("lyrics");
+              }}
             >
               歌词
+            </button>
+            <button
+              type="button"
+              aria-pressed={sideView === "info"}
+              className={sideView === "info" ? "is-active" : ""}
+              onClick={() => setSideView("info")}
+            >
+              视频信息
             </button>
             {parts.length > 1 && (
               <button
@@ -330,6 +339,46 @@ const NowPlayingPage = () => {
                 </button>
               ))}
             </div>
+          ) : sideView === "info" ? (
+            <div className="np4188-lyrics" key="info">
+              <div className="np4188-side-empty">
+                {info.loading ? (
+                  <span>正在加载视频信息…</span>
+                ) : (
+                  <>
+                    {!info.desc && !info.posts.length && <span>暂无简介或投稿</span>}
+                    {info.desc && (
+                      <div className="np4188-fallback-desc">
+                        <span>视频简介</span>
+                        <p>{info.desc}</p>
+                      </div>
+                    )}
+                    {info.posts.length > 0 && (
+                      <div className="np4188-fallback-posts">
+                        <span>同 UP 主投稿</span>
+                        {info.posts.map(post => (
+                          <button
+                            key={post.bvid}
+                            type="button"
+                            onClick={() =>
+                              void usePlayList
+                                .getState()
+                                .play({ type: "mv", bvid: post.bvid, title: post.title, cover: post.cover })
+                            }
+                          >
+                            {post.cover ? <img src={post.cover} alt="" /> : <i />}
+                            <span>
+                              <strong>{post.title}</strong>
+                              {post.duration && <small>{post.duration}</small>}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
           ) : sideView !== "queue" ? (
             <div
               className="np4188-lyrics"
@@ -354,40 +403,6 @@ const NowPlayingPage = () => {
               ) : (
                 <div className="np4188-side-empty">
                   <strong>暂未匹配到歌词</strong>
-                  {fallback.loading ? (
-                    <span>正在加载简介…</span>
-                  ) : (
-                    <>
-                      {fallback.desc && (
-                        <div className="np4188-fallback-desc">
-                          <span>视频简介</span>
-                          <p>{fallback.desc}</p>
-                        </div>
-                      )}
-                      {fallback.posts.length > 0 && (
-                        <div className="np4188-fallback-posts">
-                          <span>同 UP 主投稿</span>
-                          {fallback.posts.map(post => (
-                            <button
-                              key={post.bvid}
-                              type="button"
-                              onClick={() =>
-                                void usePlayList
-                                  .getState()
-                                  .play({ type: "mv", bvid: post.bvid, title: post.title, cover: post.cover })
-                              }
-                            >
-                              {post.cover ? <img src={post.cover} alt="" /> : <i />}
-                              <span>
-                                <strong>{post.title}</strong>
-                                {post.duration && <small>{post.duration}</small>}
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </>
-                  )}
                 </div>
               )}
             </div>

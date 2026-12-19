@@ -1,4 +1,5 @@
-import { useNowPlaying } from "@/features/player/now-playing";
+import { useNowPlayingFixture } from "@/features/player/now-playing";
+import { usePlayList } from "@/store/play-list";
 import { useQueueDrawer } from "@/store/queue-drawer";
 import { Button } from "@/ui/primitives/button";
 
@@ -24,7 +25,9 @@ import { Button } from "@/ui/primitives/button";
  * 抽屉组件本身要到 P5 才删除，因此 P1 期间两个入口并存。
  */
 const QueueButton = () => {
-  const { queueCount } = useNowPlaying();
+  const fixture = useNowPlayingFixture();
+  const count = usePlayList(state => state.list.length);
+  const queueCount = fixture?.queueCount ?? count;
   const open = useQueueDrawer(state => state.open);
   const toggle = useQueueDrawer(state => state.toggle);
 

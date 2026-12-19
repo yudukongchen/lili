@@ -4,6 +4,7 @@ import moment from "moment";
 import { getAudioWebStreamUrl } from "@/service/audio-web-url";
 import { getPlayerPlayurl, type DashAudio } from "@/service/player-playurl";
 import { useUser } from "@/store/user";
+import { selectVideoStream, videoStreamUrl } from "@shared/video-stream";
 
 import { audioQualitySort } from "../constants/audio";
 import { VideoFnval } from "../constants/video";
@@ -54,9 +55,9 @@ export async function getDashUrl(bvid: string, cid: string | number, audioQualit
       fnval: VideoFnval.AllDash,
     });
 
-    const bestVideoInfo = getUrlInfoRes?.data?.dash?.video?.[0];
-    const videoResolution = `${bestVideoInfo?.width}x${bestVideoInfo?.height}`;
-    const videoUrl = bestVideoInfo?.baseUrl || bestVideoInfo?.backupUrl?.[0];
+    const video = selectVideoStream(getUrlInfoRes?.data?.dash?.video);
+    const videoResolution = video ? `${video.width}x${video.height}` : undefined;
+    const videoUrl = videoStreamUrl(video);
     const flacAudio = getUrlInfoRes?.data?.dash?.flac?.audio;
     const dolbyAudio = getUrlInfoRes?.data?.dash?.dolby?.audio?.[0];
 
@@ -84,7 +85,7 @@ export async function getDashUrl(bvid: string, cid: string | number, audioQualit
           audioBackups: dolbyAudio?.backupUrl ?? dolbyAudio?.backup_url ?? [],
           audioUrl: dolbyAudio.baseUrl || dolbyAudio.backupUrl?.[0] || "",
           videoUrl,
-          videoResolution: `${bestVideoInfo?.width}x${bestVideoInfo?.height}`,
+          videoResolution,
         };
       }
     }

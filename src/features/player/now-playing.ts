@@ -83,8 +83,6 @@ export interface NowPlaying {
   badgeText: string | null;
   /** 队列长度 —— 药丸的「队列 · N」。 */
   queueCount: number;
-  currentTime: number;
-  duration: number;
 }
 
 export const useNowPlaying = (): NowPlaying => {
@@ -92,9 +90,6 @@ export const useNowPlaying = (): NowPlaying => {
   const list = usePlayList(state => state.list);
   const playId = usePlayList(state => state.playId);
   const isPlaying = usePlayList(state => state.isPlaying);
-  const duration = usePlayList(state => state.duration);
-  const currentTime = usePlayProgress(state => state.currentTime);
-
   const playItem = useMemo(() => list.find(item => item.id === playId), [list, playId]);
 
   if (fixture) {
@@ -114,8 +109,6 @@ export const useNowPlaying = (): NowPlaying => {
       controlsDisabled: false,
       badgeText: fixture.badgeText ?? (fixture.quality ? AUDIO_QUALITY_LABEL[fixture.quality] : null),
       queueCount: fixture.queueCount,
-      currentTime: fixture.elapsedSeconds,
-      duration: fixture.durationSeconds,
     };
   }
 
@@ -140,7 +133,13 @@ export const useNowPlaying = (): NowPlaying => {
         ? AUDIO_QUALITY_LABEL.dolby
         : null,
     queueCount: list.length,
-    currentTime,
-    duration: duration ?? 0,
   };
+};
+
+export const useNowPlayingTime = () => {
+  const fixture = useNowPlayingFixture();
+  const duration = usePlayList(state => state.duration);
+  const currentTime = usePlayProgress(state => state.currentTime);
+
+  return { currentTime: fixture?.elapsedSeconds ?? currentTime, duration: fixture?.durationSeconds ?? duration ?? 0 };
 };

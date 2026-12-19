@@ -1,6 +1,7 @@
 import { describe, expect, test, beforeEach, vi } from "vitest";
 
 import { PlayMode } from "@/common/constants/audio";
+import { getAudioUrl } from "@/common/utils/audio";
 import { isSame, usePlayList } from "@/store/play-list";
 import { usePlayProgress } from "@/store/play-progress";
 
@@ -75,6 +76,34 @@ beforeEach(() => {
 });
 
 describe("play-list store", () => {
+  test("ignores an audio URL resolved after switching tracks", async () => {
+    const normal = await getAudioUrl(1);
+    let finish!: (value: typeof normal) => void;
+    vi.mocked(getAudioUrl).mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finish = resolve;
+        }),
+    );
+    const list = [1, 2].map(sid => ({ type: "audio" as const, sid, id: String(sid), title: String(sid) }));
+    usePlayList.setState({ list, playId: "1" });
+    usePlayList.setState({ playId: "2" });
+    await vi.waitFor(() => expect(usePlayList.getState().list[1].audioUrl).toBe(normal.audioUrl));
+    finish({ ...normal, audioUrl: "https://audio.test/stale" });
+    await Promise.resolve();
+    expect(usePlayList.getState().list[1].audioUrl).toBe(normal.audioUrl);
+    expect(usePlayList.getState().getAudio().src).toBe(normal.audioUrl);
+  });
+
+  test("removing the designated next track preserves normal queue order", async () => {
+    const list = [1, 2, 3].map(sid => ({ type: "audio" as const, sid, id: String(sid), title: String(sid) }));
+    usePlayList.setState({ list, playId: "1", nextId: "2" });
+    await usePlayList.getState().delPage("2");
+    expect(usePlayList.getState().nextId).toBeUndefined();
+    await usePlayList.getState().next();
+    expect(usePlayList.getState().playId).toBe("3");
+  });
+
   test("initial state", () => {
     const s = usePlayList.getState();
     expect(s.isPlaying).toBe(false);

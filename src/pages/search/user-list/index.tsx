@@ -109,6 +109,7 @@ export default function UserList({ keyword, getScrollElement }: UserListProps) {
   const retryInitial = useCallback(async () => {
     if (!keyword) return;
     const seq = ++requestSeq.current;
+    setLoadingMore(false);
     setInitialLoading(true);
     setError(false);
     setLoadMoreError(false);

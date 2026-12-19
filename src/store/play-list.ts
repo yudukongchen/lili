@@ -59,6 +59,7 @@ export interface PlayData {
   audioUrl?: string;
   /** 视频url */
   videoUrl?: string;
+  videoResolution?: string;
   /** 是否为无损音频 */
   isLossless?: boolean;
   /** 是否为杜比音频 */
@@ -235,9 +236,14 @@ function playbackUrl(url: string, item: CacheItem, stream: Pick<CacheItem, "cach
 // 旧队列只保存了主地址。首次复用 MCDN 链接时补齐同一音轨的线路。
 async function resolveStoredStream(item: PlayData, audioUrl: string) {
   const original = { audioUrl, cacheTrackKey: item.cacheTrackKey, audioBackups: item.audioBackups };
-  if (item.audioBackups || !isCacheableAudioUrl(audioUrl) || new URL(audioUrl).port !== "8082") return original;
+  const refreshVideo = item.type === "mv" && item.videoUrl && !item.videoResolution && item.bvid && item.cid;
+  if (!refreshVideo && (item.audioBackups || !isCacheableAudioUrl(audioUrl) || new URL(audioUrl).port !== "8082")) {
+    return original;
+  }
   try {
-    const fresh =
+    const fresh:
+      | Pick<PlayData, "audioUrl" | "cacheTrackKey" | "audioBackups" | "videoUrl" | "videoResolution">
+      | undefined =
       item.type === "mv" && item.bvid && item.cid
         ? await getDashUrl(item.bvid, item.cid)
         : item.type === "audio" && item.sid
@@ -247,7 +253,12 @@ async function resolveStoredStream(item: PlayData, audioUrl: string) {
     const stream = { audioUrl: fresh.audioUrl, cacheTrackKey: fresh.cacheTrackKey, audioBackups: fresh.audioBackups };
     usePlayList.setState(state => {
       const saved = state.list.find(row => row.id === item.id);
-      if (saved?.audioUrl === audioUrl) Object.assign(saved, stream);
+      if (saved?.audioUrl !== audioUrl) return;
+      Object.assign(saved, stream);
+      if (fresh.videoUrl) {
+        saved.videoUrl = fresh.videoUrl;
+        saved.videoResolution = fresh.videoResolution;
+      }
     });
     return stream;
   } catch {
@@ -263,6 +274,7 @@ const createAudio = (): HTMLAudioElement => {
   return audio;
 };
 
+let playRequest = 0;
 export const audio = createAudio();
 
 /**
@@ -341,6 +353,7 @@ export const usePlayList = create<State & Action>()(
   persist(
     immer((set, get) => {
       const ensureAudioSrcValid = async () => {
+        const request = playRequest;
         const { playId, list } = get();
         const currentPlayItem = list.find(item => item.id === playId);
         if (currentPlayItem?.source === "local" && currentPlayItem?.audioUrl) {
@@ -355,7 +368,7 @@ export const usePlayList = create<State & Action>()(
         }
         if (isUrlValid(currentPlayItem?.audioUrl)) {
           const stream = await resolveStoredStream(currentPlayItem, currentPlayItem.audioUrl);
-          if (get().playId !== playId) return;
+          if (request !== playRequest) return;
           const src = playbackUrl(stream.audioUrl, currentPlayItem, stream);
           if (audio.src !== src) audio.src = src;
           const currentTime = usePlayProgress.getState().currentTime;
@@ -367,6 +380,7 @@ export const usePlayList = create<State & Action>()(
 
         if (currentPlayItem?.type === "mv" && currentPlayItem?.bvid && currentPlayItem?.cid) {
           const mvPlayData = await getDashUrl(currentPlayItem.bvid, currentPlayItem.cid);
+          if (request !== playRequest) return;
           if (mvPlayData?.audioUrl) {
             const src = playbackUrl(mvPlayData.audioUrl, currentPlayItem, mvPlayData);
             if (audio.src !== src) {
@@ -383,6 +397,7 @@ export const usePlayList = create<State & Action>()(
                 listItem.cacheTrackKey = mvPlayData.cacheTrackKey;
                 listItem.audioBackups = mvPlayData.audioBackups;
                 listItem.videoUrl = mvPlayData.videoUrl;
+                listItem.videoResolution = mvPlayData.videoResolution;
                 listItem.isLossless = mvPlayData.isLossless;
                 listItem.isDolby = mvPlayData.isDolby;
               }
@@ -401,6 +416,7 @@ export const usePlayList = create<State & Action>()(
 
         if (currentPlayItem?.type === "audio" && currentPlayItem?.sid) {
           const musicPlayData = await getAudioUrl(currentPlayItem.sid);
+          if (request !== playRequest) return;
           if (musicPlayData?.audioUrl) {
             const src = playbackUrl(musicPlayData.audioUrl, currentPlayItem, musicPlayData);
             if (audio.src !== src) {
@@ -792,7 +808,8 @@ export const usePlayList = create<State & Action>()(
             return;
           }
 
-          if (nextId) {
+          if (nextId && !list.some(item => item.id === nextId)) set({ nextId: undefined });
+          else if (nextId) {
             set(state => {
               state.playId = nextId;
               state.nextId = undefined;
@@ -1026,6 +1043,7 @@ export const usePlayList = create<State & Action>()(
             const removeIndex = state.list.findIndex(item => item.id === id);
             if (removeIndex !== -1) {
               state.list.splice(removeIndex, 1);
+              if (state.nextId === id) state.nextId = undefined;
             }
           });
         },
@@ -1064,6 +1082,7 @@ export const usePlayList = create<State & Action>()(
 
           set(state => {
             remove(state.list, item => isSame(item, removedItem));
+            if (!state.list.some(item => item.id === state.nextId)) state.nextId = undefined;
           });
         },
         reorder: (from, to) => {
@@ -1145,6 +1164,7 @@ export const usePlayList = create<State & Action>()(
 );
 
 async function refreshCurrentAudioSource(): Promise<boolean> {
+  const request = playRequest;
   const { getPlayItem } = usePlayList.getState?.() ?? {};
   const playItem = getPlayItem?.();
 
@@ -1155,15 +1175,17 @@ async function refreshCurrentAudioSource(): Promise<boolean> {
   try {
     if (playItem.type === "mv" && playItem.bvid && playItem.cid) {
       const mvPlayData = await getDashUrl(playItem.bvid, playItem.cid);
+      if (request !== playRequest) return false;
       if (mvPlayData?.audioUrl) {
         audio.src = playbackUrl(mvPlayData.audioUrl, playItem, mvPlayData);
         usePlayList.setState(state => {
-          const listItem = state.list.find(item => item.id === state.playId);
+          const listItem = state.list.find(item => item.id === playItem.id);
           if (listItem) {
             listItem.audioUrl = mvPlayData.audioUrl;
             listItem.cacheTrackKey = mvPlayData.cacheTrackKey;
             listItem.audioBackups = mvPlayData.audioBackups;
             listItem.videoUrl = mvPlayData.videoUrl;
+            listItem.videoResolution = mvPlayData.videoResolution;
             listItem.isLossless = mvPlayData.isLossless;
             listItem.isDolby = mvPlayData.isDolby;
           }
@@ -1174,10 +1196,11 @@ async function refreshCurrentAudioSource(): Promise<boolean> {
 
     if (playItem.type === "audio" && playItem.sid) {
       const musicPlayData = await getAudioUrl(playItem.sid);
+      if (request !== playRequest) return false;
       if (musicPlayData?.audioUrl) {
         audio.src = playbackUrl(musicPlayData.audioUrl, playItem, musicPlayData);
         usePlayList.setState(state => {
-          const listItem = state.list.find(item => item.id === state.playId);
+          const listItem = state.list.find(item => item.id === playItem.id);
           if (listItem) {
             listItem.audioUrl = musicPlayData.audioUrl;
             listItem.cacheTrackKey = musicPlayData.cacheTrackKey;
@@ -1209,6 +1232,7 @@ function resetAudioAndPlay(url: string, item: CacheItem, stream: CacheItem = ite
 // 切换歌曲时，更新当前播放的歌曲信息
 usePlayList.subscribe(async (state, prevState) => {
   if (state.playId !== prevState.playId) {
+    const request = ++playRequest;
     if (!state.playId) {
       const prevPlayItem = prevState.list.find(item => item.id === prevState.playId);
       if (shouldReportPlayRecord(prevPlayItem)) {
@@ -1234,7 +1258,7 @@ usePlayList.subscribe(async (state, prevState) => {
       }
       if (isUrlValid(playItem?.audioUrl) && audio.paused) {
         const stream = await resolveStoredStream(playItem, playItem.audioUrl);
-        if (usePlayList.getState().playId !== playItem.id) return;
+        if (request !== playRequest) return;
         resetAudioAndPlay(stream.audioUrl, playItem, stream);
         return;
       }
@@ -1242,7 +1266,7 @@ usePlayList.subscribe(async (state, prevState) => {
       if (playItem?.type === "mv") {
         if (playItem?.bvid && playItem?.cid) {
           const mvPlayData = await getDashUrl(playItem.bvid, playItem.cid);
-          if (usePlayList.getState().playId !== playItem.id) return;
+          if (request !== playRequest) return;
           if (mvPlayData?.audioUrl) {
             resetAudioAndPlay(mvPlayData.audioUrl, playItem, mvPlayData);
 
@@ -1259,6 +1283,7 @@ usePlayList.subscribe(async (state, prevState) => {
                 listItem.cacheTrackKey = mvPlayData.cacheTrackKey;
                 listItem.audioBackups = mvPlayData.audioBackups;
                 listItem.videoUrl = mvPlayData?.videoUrl;
+                listItem.videoResolution = mvPlayData.videoResolution;
                 listItem.isLossless = mvPlayData?.isLossless;
                 listItem.isDolby = mvPlayData?.isDolby;
               }
@@ -1275,10 +1300,11 @@ usePlayList.subscribe(async (state, prevState) => {
           }
         } else if (playItem?.bvid) {
           const mvData = await getMVData(playItem.bvid);
+          if (request !== playRequest) return;
           const [firstMV] = selectVideoPart(mvData);
           if (firstMV?.cid) {
             const mvPlayData = await getDashUrl(playItem.bvid, firstMV.cid);
-            if (usePlayList.getState().playId !== playItem.id) return;
+            if (request !== playRequest) return;
             if (mvPlayData?.audioUrl) {
               resetAudioAndPlay(mvPlayData.audioUrl, firstMV, mvPlayData);
 
@@ -1297,6 +1323,7 @@ usePlayList.subscribe(async (state, prevState) => {
                     cacheTrackKey: mvPlayData.cacheTrackKey,
                     audioBackups: mvPlayData.audioBackups,
                     videoUrl: mvPlayData?.videoUrl,
+                    videoResolution: mvPlayData.videoResolution,
                     isLossless: mvPlayData?.isLossless,
                     isDolby: mvPlayData?.isDolby,
                   },
@@ -1327,6 +1354,7 @@ usePlayList.subscribe(async (state, prevState) => {
 
       if (playItem?.type === "audio" && playItem?.sid) {
         const musicPlayData = await getAudioUrl(playItem.sid);
+        if (request !== playRequest) return;
         if (musicPlayData?.audioUrl) {
           resetAudioAndPlay(musicPlayData.audioUrl, playItem, musicPlayData);
 
@@ -1337,7 +1365,7 @@ usePlayList.subscribe(async (state, prevState) => {
           });
 
           usePlayList.setState(state => {
-            const listItem = state.list.find(item => item.id === state.playId);
+            const listItem = state.list.find(item => item.id === playItem.id);
             if (listItem) {
               listItem.audioUrl = musicPlayData?.audioUrl;
               listItem.cacheTrackKey = musicPlayData.cacheTrackKey;
