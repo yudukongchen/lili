@@ -4,6 +4,7 @@ import {
   countDownloadStatuses,
   createDownloadTaskViews,
   getDownloadTaskCapabilities,
+  mergeDownloadUpdates,
 } from "@/features/downloads/model";
 
 const task = (status: MediaDownloadStatus, outputFileType: MediaDownloadOutputFileType = "audio") =>
@@ -21,7 +22,7 @@ describe("download task view model", () => {
       task("waiting"),
       { ...task("completed"), createdTime: 1001 },
       { ...task("completed", "video"), createdTime: 1003 },
-      { ...task("downloading"), createdTime: 1002 },
+      { ...task("failed"), createdTime: 1002 },
     ];
     expect(createDownloadTaskViews(tasks, "all").map(v => v.source.createdTime)).toEqual([1003, 1002, 1001, undefined]);
     expect(createDownloadTaskViews(tasks, "audio", "asc").map(v => v.source.createdTime)).toEqual([
@@ -30,6 +31,45 @@ describe("download task view model", () => {
       undefined,
     ]);
     expect(tasks[0].status).toBe("waiting");
+  });
+
+  it("pins downloads, merges and conversions ahead of other tasks in either time order", () => {
+    const tasks = [
+      { ...task("completed"), createdTime: 500 },
+      { ...task("merging", "video"), createdTime: 200 },
+      { ...task("downloadPaused"), createdTime: 100 },
+      { ...task("downloading"), createdTime: 300 },
+      task("converting", "video"),
+      { ...task("waiting"), createdTime: 400 },
+    ];
+    expect(createDownloadTaskViews(tasks, "all").map(v => v.source.createdTime)).toEqual([
+      300,
+      200,
+      undefined,
+      500,
+      400,
+      100,
+    ]);
+    expect(createDownloadTaskViews(tasks, "all", "asc").map(v => v.source.createdTime)).toEqual([
+      200,
+      300,
+      undefined,
+      100,
+      400,
+      500,
+    ]);
+  });
+
+  it("moves a resumed task up and restores its position after completion without losing metadata", () => {
+    const older = { ...task("downloadPaused", "video"), createdTime: 100, title: "Older" };
+    const newer = { ...task("completed", "video"), createdTime: 200, title: "Newer" };
+    const tasks = [newer, older, task("downloading")];
+    const running = mergeDownloadUpdates(tasks, [{ id: older.id, status: "downloading", downloadProgress: 18 }]);
+    expect(createDownloadTaskViews(running, "video").map(v => v.task.title)).toEqual(["Older", "Newer"]);
+    const done = mergeDownloadUpdates(running, [{ id: older.id, status: "completed" }]);
+    expect(createDownloadTaskViews(done, "video").map(v => v.task.title)).toEqual(["Newer", "Older"]);
+    expect(done[1].createdTime).toBe(100);
+    expect(older.status).toBe("downloadPaused");
   });
 
   it("groups raw processing phases into domain status counts", () => {

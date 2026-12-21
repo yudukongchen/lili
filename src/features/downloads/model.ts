@@ -38,6 +38,19 @@ export const getDownloadTaskCapabilities = (task: MediaDownloadTask): DownloadTa
   confirmBeforeDelete: activeStatuses.has(task.status),
 });
 
+export const mergeDownloadUpdates = (
+  tasks: MediaDownloadTask[],
+  updates: (Pick<MediaDownloadTask, "id"> & Partial<MediaDownloadTask>)[],
+) => {
+  const byId = new Map(updates.map(update => [update.id, update]));
+  return tasks.map(task => {
+    const update = byId.get(task.id);
+    return update ? { ...task, ...update } : task;
+  });
+};
+
+const isRunning = (status: DownloadTaskStatus) => status === "downloading" || status === "processing";
+
 export const createDownloadTaskViews = (
   items: MediaDownloadTask[],
   filter: DownloadFilter,
@@ -45,12 +58,14 @@ export const createDownloadTaskViews = (
 ): DownloadTaskView[] =>
   items
     .filter(item => filter === "all" || item.outputFileType === filter)
-    .sort((a, b) => {
+    .map(source => ({ task: adaptMediaDownloadTask(source), source }))
+    .sort(({ task: left, source: a }, { task: right, source: b }) => {
+      const leftRunning = isRunning(left.status);
+      if (leftRunning !== isRunning(right.status)) return leftRunning ? -1 : 1;
       if (!a.createdTime) return b.createdTime ? 1 : 0;
       if (!b.createdTime) return -1;
       return order === "desc" ? b.createdTime - a.createdTime : a.createdTime - b.createdTime;
-    })
-    .map(source => ({ task: adaptMediaDownloadTask(source), source }));
+    });
 
 export const countDownloadStatuses = (items: MediaDownloadTask[]): Record<DownloadTaskStatus, number> => {
   const counts: Record<DownloadTaskStatus, number> = {

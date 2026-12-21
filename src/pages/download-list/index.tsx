@@ -11,6 +11,7 @@ import {
   countDownloadStatuses,
   createDownloadTaskViews,
   getDownloadTaskCapabilities,
+  mergeDownloadUpdates,
   type DownloadFilter,
   type DownloadTimeOrder,
 } from "@/features/downloads/model";
@@ -82,7 +83,7 @@ const DownloadList = () => {
     return window.electron.syncMediaDownloadTaskList(payload => {
       if (payload?.type === "full") setTasks(payload.data as MediaDownloadTask[]);
       if (payload?.type === "update") {
-        setTasks(previous => previous.map(task => payload.data.find(item => item.id === task.id) ?? task));
+        setTasks(previous => mergeDownloadUpdates(previous, payload.data));
       }
     });
   }, [fixture, load]);
